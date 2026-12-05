@@ -292,16 +292,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         do {
             server = try Server(audio: SystemAudio())
             startRelay()
-            if !CommandLine.arguments.contains("--quiet") { openPage() }
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)
         }
-    }
-
-    func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        openPage()
-        return false
     }
 
     // A hidden copy of the page sends the sound to paired iPads and phones, so no browser tab has to stay open.
