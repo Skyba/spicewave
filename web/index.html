@@ -337,10 +337,14 @@ function accept(buf) {
   if (frames.length > 120) frames.shift();
 }
 
+// Sound is only pulled while someone can see it: this tab when it is in view, the app's relay while a device watches.
+const serving = () => [...peers.values()].some(p => p.data.readyState === 'open');
+const wanted = () => relay ? serving() : !document.hidden;
 async function stream() {
   for (;;) {
+    while (!wanted()) await new Promise(r => setTimeout(r, 1000));
     const abort = new AbortController();
-    const watchdog = setInterval(() => { if (performance.now() - lastFrame > 3000) abort.abort(); }, 1000);
+    const watchdog = setInterval(() => { if (performance.now() - lastFrame > 3000 || !wanted()) abort.abort(); }, 1000);
     try {
       lastFrame = performance.now();
       const res = await fetch('audio?k=' + encodeURIComponent(key), { signal: abort.signal, cache: 'no-store' });
@@ -585,8 +589,10 @@ function startReceiving() {
       post({ t: 'answer', to: m.from, n: m.n, sdp: pc.localDescription.sdp });
     });
   }
+  // Out of view, let go of the computer so it can rest; back in view, ask again.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) close(); else hello(); });
   // No sound for a while, in any state: ask again.
-  setInterval(() => { if (!receiving() && performance.now() - asked > 12000) hello(); }, 2000);
+  setInterval(() => { if (document.hidden) return; if (!receiving() && performance.now() - asked > 12000) hello(); }, 2000);
 }
 $('unpair').onclick = () => { store.set('follow', ''); follow = ''; history.replaceState(null, '', location.pathname); location.reload(); };
 
@@ -861,6 +867,16 @@ $('again').onclick = intro;
 if (!relay) Promise.race([pull(), new Promise(r => setTimeout(r, 1500))]).then(() => {
   if (get('introOff:' + here)) { entered = true; tick(); } else intro();
 });
+
+// --- Off after 10 minutes out of view (unless this tab is sharing its sound with a device): the page is replaced by
+// a tiny one, so nothing keeps running. Its button brings this page back.
+let idleSince = 0;
+function offCheck() {
+  if (!document.hidden || serving()) { idleSince = 0; return; }
+  if (!idleSince) idleSince = Date.now();
+  else if (Date.now() - idleSince > 10 * 60000) location.replace('off.html#' + encodeURIComponent(location.href));
+}
+if (!relay) { setInterval(offCheck, 15000); document.addEventListener('visibilitychange', offCheck); }
 
 if (follow) { $('unpair').hidden = false; startReceiving(); }
 if (relay) startSending();

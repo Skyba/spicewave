@@ -188,8 +188,12 @@ final class Server {
         timer = t
     }
 
+    /// Last time someone was watching: a browser tab in view, or the relay serving a paired device.
+    private(set) var lastWatched = Date()
+
     private func broadcast() {
         if listeners.isEmpty { return }
+        lastWatched = Date()
         let data = audio.frame()
         // A slow client skips frames instead of building up lag.
         for c in listeners.values where c.inFlight < 4 {
@@ -258,7 +262,7 @@ final class Server {
             let urls = [wifiAddress(), name].compactMap { $0 }.map { "http://\($0):\(port)/?k=\(key)" }
             send(c, 200, try? JSONEncoder().encode(urls), "application/json")
         default:
-            let files = ["/": "index.html", "/meadow.jpg": "", "/qrcode.js": "", "/butterchurn.min.js": "", "/butterchurnPresets.min.js": "", "/butterchurnPresetsExtra.min.js": ""]
+            let files = ["/": "index.html", "/off.html": "", "/meadow.jpg": "", "/qrcode.js": "", "/butterchurn.min.js": "", "/butterchurnPresets.min.js": "", "/butterchurnPresetsExtra.min.js": ""]
             guard let f = files[url.path] else { return send(c, 404) }
             let name = f.isEmpty ? String(url.path.dropFirst()) : f
             let data = try? Data(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("web/\(name)"))
@@ -292,6 +296,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         do {
             server = try Server(audio: SystemAudio())
             startRelay()
+            // Nobody has watched for 10 minutes: quit, so nothing keeps running. Opening the app again brings it back.
+            Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                if let s = self?.server, Date().timeIntervalSince(s.lastWatched) > 600 { NSApp.terminate(nil) }
+            }
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)

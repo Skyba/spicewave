@@ -8,6 +8,8 @@ A browser cannot hear other apps on an iPad, so a computer supplies the sound:
 - **Mac app:** `./build.sh` installs `~/Applications/Spicewave.app` (macOS 14.4+, Apple silicon), which captures system audio with a Core Audio tap and serves the page on port 8787 (Spicewave menu → Open in browser, ⌘O). It sends to paired devices by itself from a hidden copy of the page, so no browser tab has to stay open. Its signature is ad hoc, so macOS may ask for audio permission again after a rebuild.
 - **iPad or any other device:** scan the code the computer shows. The sound goes straight between the two devices over an encrypted WebRTC connection; the site only introduces them. On a PC, keep the page open; on a Mac, keep the app running. Networks that block devices from reaching each other also block this.
 
+To save power, a tab out of view stops pulling sound at once and turns itself off after 10 minutes (a page with a button to turn it back on); a tab sharing its sound with a device being watched stays on. The Mac app quits after 10 minutes with nobody watching; open it again to come back.
+
 The Mac app also serves the page on the local network without the internet; that link holds a key. Favorites, settings and the pomodoro timer are kept on the computer and shared with paired devices.
 
 `web/` vendors butterchurn 2.6.7, butterchurn-presets 2.4.7 and qrcode-generator 1.4.4 (MIT, see `vendor-licenses/` and the file header).

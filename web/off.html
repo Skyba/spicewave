@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000">
+<title>Spicewave (off)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 16px/1.4 -apple-system, system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; text-align: center; }
+  h1 { font-size: 26px; margin: 0; }
+  p { margin: 0; opacity: .7; max-width: 34ch; }
+  button { font: inherit; font-weight: 700; font-size: 17px; color: #06101c; background: #9cf; border: 0; border-radius: 10px; height: 52px; padding: 0 32px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Spicewave is off</h1>
+<p>It turned itself off after 10 minutes out of view, to save power.</p>
+<button id="on">Turn it back on</button>
+<p id="mac" hidden>If the Spicewave app on the Mac has closed too, open it first.</p>
+<script>
+let back = location.origin + '/';
+try { const u = new URL(decodeURIComponent(location.hash.slice(1))); if (u.origin === location.origin) back = u.href; } catch {}
+document.getElementById('mac').hidden = !new URL(back).searchParams.get('k');
+document.getElementById('on').onclick = () => location.replace(back);
+</script>
+</body>
+</html>
