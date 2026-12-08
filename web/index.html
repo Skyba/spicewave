@@ -118,6 +118,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
+<canvas id="s" hidden></canvas>
 <div id="rest" aria-hidden="true"><div><img alt=""></div></div>
 <div id="msg" hidden></div>
 <div id="pair" hidden><img alt="QR code for a tablet or phone"><div>Scan with a tablet or phone</div></div>
@@ -138,6 +139,8 @@
 <div id="panel" hidden>
   <header><span id="title">Settings</span> <button id="close" aria-label="Close settings">✕</button></header>
   <section>
+  <h2>Style</h2>
+  <label>Show <select data-k="scene"><option value="0">Music visuals</option><option value="1">Code rain</option><option value="2">Scanner</option><option value="3">Oscilloscope</option></select></label>
   <h2>Changing visuals</h2>
   <label>Change automatically <input type="checkbox" data-k="auto"></label>
   <label class="slide">Change every <output></output><input type="range" data-k="every" data-u="s" min="5" max="300" step="5"></label>
@@ -217,7 +220,7 @@ const say = (text, ...buttons) => {
 
 // --- Settings. Kept in this browser, and on the Mac when the page comes from the app, so devices share them.
 // Favorites are separate "fav:<name>" keys so two devices never overwrite each other's list.
-const defaults = { auto: true, every: 25, favOnly: false, blendAuto: 4, blendTap: 2, pom: true, work: 25, rest: 5, meadow: true, fade: true, sync: 150, sharp: 1.5 };
+const defaults = { scene: 0, auto: true, every: 25, favOnly: false, blendAuto: 4, blendTap: 2, pom: true, work: 25, rest: 5, meadow: true, fade: true, sync: 150, sharp: 1.5 };
 let state = {};
 try { state = JSON.parse(store.get('state', '{}')) || {}; } catch {}
 const get = k => state[k] ?? defaults[k];
@@ -279,11 +282,207 @@ try {
   throw e;
 }
 
+// --- Focus scenes: plain 2D drawings instead of the music visuals, much lighter to run. They follow the sound
+// (energy, beats) and the pomodoro: calmer during a break, and the code rain thins out as a focus block goes on.
+const sceneNames = ['', 'Code rain', 'Scanner', 'Oscilloscope'];
+const sc = $('s'), g = sc.getContext('2d');
+let scene = 0, rain = null, scan = null, scope = null;
+let energy = 0, avg = 0, hit = false, lastHit = 0;
+function hear(w, dt) {
+  let sum = 0;
+  for (let i = 0; i < 1024; i += 2) { const v = (w[i] - 128) / 128; sum += v * v; }
+  const e = Math.min(1, Math.sqrt(sum / 512) * 2.5);
+  energy += (e - energy) * Math.min(1, dt * 10);
+  avg += (e - avg) * Math.min(1, dt * 0.8);
+  const now = performance.now();
+  hit = e > avg * 1.3 + 0.03 && now - lastHit > 250;
+  if (hit) lastHit = now;
+}
+function focus() {
+  const p = get('pom') && pomodoro();
+  if (!p) return { rest: false, done: 0, pom: false };
+  const left = p.left || Math.max(0, p.ends - Date.now());
+  return { rest: p.phase === 'rest', done: Math.min(1, Math.max(0, 1 - left / (p.total * 60000))), pom: true };
+}
+const mono = px => `${Math.round(px)}px ui-monospace, Menlo, monospace`;
+function drawScene(dt) {
+  const w = shown.timeByteArray, f = focus();
+  hear(w, dt);
+  [null, rainDraw, scanDraw, scopeDraw][scene](w, dt, f, sc.width, sc.height, sc.width / innerWidth);
+}
+
+const GLYPHS = '0123456789ABCDEF<>+=*:/|[]#%&?∆∑≡◊';
+const pick = () => GLYPHS[Math.random() * GLYPHS.length | 0];
+function rainDraw(w, dt, f, W, H) {
+  if (!rain) {
+    const fs = Math.max(14, Math.round(H / 40));
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    rain = { fs, rows: Math.ceil(H / fs), cols: Array.from({ length: Math.ceil(W / fs) }, () => ({ y: -Math.random() * 30, v: 6 + Math.random() * 10, on: Math.random() < 0.7, boost: 0, last: -1 })) };
+  }
+  const { fs, rows, cols } = rain;
+  const density = f.rest ? 0.25 : 0.9 - 0.5 * f.done;
+  const pace = (0.45 + 1.6 * energy) * (f.rest ? 0.35 : 1);
+  g.fillStyle = `rgba(0,0,0,${1 - Math.pow(0.93, dt * 60)})`;
+  g.fillRect(0, 0, W, H);
+  g.font = mono(fs);
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  if (hit) for (let i = 0; i < 3; i++) cols[Math.random() * cols.length | 0].boost = 1;
+  cols.forEach((c, x) => {
+    if (!c.on) {
+      if (Math.random() < density * dt * 0.6) Object.assign(c, { on: true, y: -Math.random() * 8, last: -1, v: 6 + Math.random() * 10 });
+      return;
+    }
+    c.boost = Math.max(0, c.boost - dt * 1.5);
+    c.y += c.v * pace * (1 + 2 * c.boost) * dt;
+    const row = Math.floor(c.y), cx = x * fs + fs / 2;
+    for (let r = c.last + 1; r <= row; r++) {
+      if (r < 0) continue;
+      if (c.last >= 0) {
+        g.fillStyle = '#000'; g.fillRect(x * fs, c.last * fs, fs, fs);
+        g.fillStyle = f.rest ? '#1f7a58' : '#2bd673'; g.fillText(pick(), cx, c.last * fs);
+      }
+      g.fillStyle = c.boost > 0.3 ? '#ffffff' : '#c8ffdc'; g.fillText(pick(), cx, r * fs);
+      c.last = r;
+    }
+    if (row > rows + 4) { c.on = Math.random() < density; c.y = -Math.random() * 8; c.last = -1; }
+  });
+}
+
+const WORDS = ['SCAN', 'TRACE', 'MATCH', 'SYNC', 'PARSE', 'INDEX', 'LOCK', 'READ', 'MAP', 'CHECK', 'SORT', 'LINK'];
+const hex = n => (Math.random() * 16 ** n | 0).toString(16).toUpperCase().padStart(n, '0');
+function scanInit(W, H) {
+  const ww = Math.round(W * 1.4), world = document.createElement('canvas');
+  world.width = ww; world.height = H;
+  const c = world.getContext('2d');
+  const sky = c.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#060000'); sky.addColorStop(1, '#1c0302');
+  c.fillStyle = sky; c.fillRect(0, 0, ww, H);
+  const base = H * 0.72, things = [];
+  for (const [shade, tall, near] of [['#140202', 0.5, false], ['#260504', 0.36, true]]) {
+    for (let x = 0; x < ww;) {
+      const bw = W * (0.03 + Math.random() * 0.07), bh = H * (0.08 + Math.random() * tall);
+      c.fillStyle = shade; c.fillRect(x, base - bh, bw, bh);
+      c.fillStyle = 'rgba(255,70,40,.12)';
+      for (let wy = base - bh + H * 0.015; wy < base - H * 0.01; wy += H * 0.022)
+        for (let wx = x + W * 0.005; wx < x + bw - W * 0.006; wx += W * 0.012) if (Math.random() < 0.3) c.fillRect(wx, wy, W * 0.004, H * 0.007);
+      if (near) things.push({ x, y: base - bh, w: bw, h: Math.min(bh, H * 0.2) });
+      x += bw + Math.random() * W * 0.012;
+    }
+  }
+  c.strokeStyle = 'rgba(255,40,20,.16)'; c.lineWidth = 1;
+  c.beginPath();
+  for (let i = 1; i < 14; i++) { const y = base + (H - base) * (i / 14) ** 2; c.moveTo(0, y); c.lineTo(ww, y); }
+  for (let i = -24; i <= 24; i++) { c.moveTo(ww / 2 + i * ww / 48, base); c.lineTo(ww / 2 + i * ww / 8, H); }
+  c.stroke();
+  scan = { world, things, t: 0, line: 0, target: null, held: 0, log: [], due: 0, id: 0 };
+}
+function brackets(x, y, w, h, l) {
+  g.beginPath();
+  for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+    g.moveTo(px + dx * l, py); g.lineTo(px, py); g.lineTo(px, py + dy * l);
+  }
+  g.stroke();
+}
+function scanDraw(w, dt, f, W, H, k) {
+  if (!scan) scanInit(W, H);
+  const s = scan, calm = f.rest ? 0.4 : 1, fs = Math.max(11 * k, H / 62);
+  s.t += dt * calm;
+  const pan = (s.world.width - W) * (0.5 + 0.5 * Math.sin(s.t * 0.05));
+  g.drawImage(s.world, -pan, 0);
+  // The sweep: a soft band with a bright edge, faster with the music.
+  s.line = (s.line + dt * (0.16 + 0.5 * energy) * calm) % 1.25;
+  const ly = s.line * H, band = H * 0.12;
+  const grad = g.createLinearGradient(0, ly - band, 0, ly);
+  grad.addColorStop(0, 'rgba(255,40,20,0)'); grad.addColorStop(1, 'rgba(255,40,20,.2)');
+  g.fillStyle = grad; g.fillRect(0, ly - band, W, band);
+  g.fillStyle = 'rgba(255,110,80,.75)'; g.fillRect(0, ly, W, Math.max(1, k));
+  // A target: brackets close in, lock, analyse, then move on (sooner on a beat).
+  s.held += dt;
+  if (!s.target || s.held > (f.rest ? 7 : 3.5) || (hit && s.held > 1 && !f.rest)) {
+    const seen = s.things.filter(t => t.x - pan > W * 0.06 && t.x + t.w - pan < W * 0.66);
+    if (seen.length) s.target = { ...seen[Math.random() * seen.length | 0], id: ++s.id, range: 20 + Math.random() * 400, match: 0.55 + Math.random() * 0.44 };
+    s.held = 0;
+  }
+  g.lineWidth = Math.max(1, 1.5 * k);
+  g.strokeStyle = 'rgba(255,60,40,.95)'; g.fillStyle = 'rgba(255,110,80,.95)';
+  g.font = mono(fs); g.textAlign = 'left'; g.textBaseline = 'top';
+  const T = s.target;
+  if (T) {
+    const a = Math.min(1, s.held / 0.4), grow = (1 - a) ** 2 * W * 0.08;
+    const x = T.x - pan - grow, y = T.y - grow, bw = T.w + 2 * grow, bh = T.h + 2 * grow;
+    brackets(x, y, bw, bh, Math.min(bw, bh) * 0.25);
+    if (a === 1) {
+      const cx = x + bw / 2, cy = y + bh / 2, r = Math.min(bw, bh) * 0.18;
+      g.beginPath(); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r); g.stroke();
+      const n = Math.min(5, Math.floor(s.held * 2));
+      ['TGT ' + String(T.id).padStart(3, '0'), 'RANGE ' + T.range.toFixed(1) + ' M', 'MATCH ' + Math.round(T.match * 100) + '%', 'ANALYSIS ' + '▮'.repeat(n) + '▯'.repeat(5 - n)]
+        .forEach((t, i) => g.fillText(t, x + bw + fs, y + i * fs * 1.3));
+    }
+  }
+  // Top left: what the system is doing.
+  const bars = Math.round(energy * 10);
+  [f.rest ? 'STANDBY' : 'FOCUS MODE', f.pom ? 'PROGRESS ' + Math.round(f.done * 100) + '%' : 'TRACKING', 'SIGNAL ' + '|'.repeat(bars) + '.'.repeat(10 - bars)]
+    .forEach((t, i) => g.fillText(t, W * 0.04, H * 0.05 + i * fs * 1.4));
+  // Right: a running log, faster with the music.
+  s.due += dt * (3 + 25 * energy) * calm;
+  while (s.due >= 1) { s.due--; s.log.push(hex(4) + ' ' + hex(4) + ' ' + WORDS[Math.random() * WORDS.length | 0]); if (s.log.length > 60) s.log.shift(); }
+  const lines = Math.floor(H * 0.8 / (fs * 1.25));
+  s.log.slice(-lines).forEach((t, i, arr) => {
+    g.globalAlpha = 0.25 + 0.7 * (i + 1) / arr.length;
+    g.fillText(t, W * 0.76, H * 0.08 + i * fs * 1.25);
+  });
+  g.globalAlpha = 1;
+  // Bottom left: the sound as level bars.
+  const n = 48, bx = W * 0.04, by = H * 0.94, bwid = W * 0.3 / n;
+  for (let b = 0; b < n; b++) {
+    let m = 0;
+    for (let i = b * 21; i < b * 21 + 21; i++) m = Math.max(m, Math.abs(w[i] - 128));
+    const h = Math.max(k, (m / 128) * H * 0.08);
+    g.fillRect(bx + b * bwid, by - h, bwid * 0.6, h);
+  }
+  // Screen corners.
+  g.strokeStyle = 'rgba(255,60,40,.5)';
+  brackets(W * 0.02, H * 0.025, W * 0.96, H * 0.95, Math.min(W, H) * 0.05);
+}
+
+function scopeDraw(w, dt, f, W, H, k) {
+  if (!scope) { scope = { gain: 2 }; g.fillStyle = '#010b06'; g.fillRect(0, 0, W, H); }
+  // Phosphor persistence: the old trace fades instead of vanishing.
+  g.fillStyle = `rgba(1,11,6,${1 - Math.pow(0.55, dt * 60)})`;
+  g.fillRect(0, 0, W, H);
+  const m = Math.min(W, H) * 0.07, gw = W - 2 * m, gh = H - 2 * m;
+  const col = f.rest ? '120,210,255' : '90,255,150';
+  g.strokeStyle = `rgba(${col},.1)`; g.lineWidth = k;
+  g.beginPath();
+  for (let i = 0; i <= 10; i++) { const x = m + gw * i / 10; g.moveTo(x, m); g.lineTo(x, m + gh); }
+  for (let i = 0; i <= 8; i++) { const y = m + gh * i / 8; g.moveTo(m, y); g.lineTo(m + gw, y); }
+  for (let i = 0; i <= 50; i++) { const x = m + gw * i / 50; g.moveTo(x, m + gh / 2 - 4 * k); g.lineTo(x, m + gh / 2 + 4 * k); }
+  g.stroke();
+  // Trigger on a rising crossing so the wave stands still, and keep it a readable height.
+  let t0 = 0, peak = 0;
+  for (let i = 1; i < 512; i++) if (w[i - 1] < 128 && w[i] >= 128) { t0 = i; break; }
+  for (let i = 0; i < 1024; i++) peak = Math.max(peak, Math.abs(w[i] - 128));
+  const want = Math.min(4, Math.max(1, 0.75 / Math.max(peak / 128, 0.02)));
+  scope.gain += (want - scope.gain) * Math.min(1, dt * 2);
+  g.beginPath();
+  for (let i = 0; i < 512; i++) {
+    const x = m + gw * i / 511, y = m + gh / 2 - (w[t0 + i] - 128) / 128 * gh / 2 * scope.gain;
+    if (i) g.lineTo(x, y); else g.moveTo(x, y);
+  }
+  g.lineJoin = 'round';
+  g.strokeStyle = `rgba(${col},.16)`; g.lineWidth = 7 * k; g.stroke();
+  g.strokeStyle = `rgba(${col},.95)`; g.lineWidth = 1.6 * k; g.stroke();
+  g.fillStyle = `rgba(${col},.5)`; g.font = mono(Math.max(11 * k, H / 64)); g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText('CH1   ×' + scope.gain.toFixed(1) + '   1 ms/div   TRIG ↑' + (f.rest ? '   BREAK' : ''), m, m + gh + m / 2);
+}
+
 function resize() {
   const r = Math.min(window.devicePixelRatio || 1, get('sharp'));
   canvas.width = Math.round(innerWidth * r);
   canvas.height = Math.round(innerHeight * r);
   viz.setRendererSize(canvas.width, canvas.height);
+  sc.width = canvas.width; sc.height = canvas.height;
+  rain = scan = scope = null;
 }
 addEventListener('resize', resize);
 resize();
@@ -397,9 +596,10 @@ function draw(now) {
     shown = { timeByteArray: w.subarray(0, 1024), timeByteArrayL: w.subarray(1024, 2048), timeByteArrayR: w.subarray(2048) };
     frames.splice(0, hit);
   }
-  viz.render({ audioLevels: shown, elapsedTime: Math.min((now - lastDraw) / 1000, 0.25) * speed });
+  const dt = Math.min((now - lastDraw) / 1000, 0.25) * speed;
+  if (scene) drawScene(dt); else viz.render({ audioLevels: shown, elapsedTime: dt });
   lastDraw = now;
-  if (get('auto') && !resting && !quiet && performance.now() - lastChange > get('every') * 1000) next(get('blendAuto'));
+  if (!scene && get('auto') && !resting && !quiet && performance.now() - lastChange > get('every') * 1000) next(get('blendAuto'));
 
 }
 if (!relay) requestAnimationFrame(draw);
@@ -735,7 +935,8 @@ setInterval(tick, 250);
 
 // --- Controls
 function label() {
-  $('name').textContent = current;
+  $('name').textContent = scene ? sceneNames[scene] : current;
+  $('star').hidden = $('auto').hidden = !!scene;
   $('star').textContent = isFav(current) ? '★' : '☆';
   $('star').setAttribute('aria-pressed', isFav(current));
   $('auto').classList.toggle('on', get('auto'));
@@ -755,7 +956,7 @@ function listFavs() {
     const row = document.createElement('div'), go = document.createElement('button'), del = document.createElement('button');
     row.className = 'fav';
     go.textContent = n;
-    go.onclick = () => { back.push(current); load(n, get('blendTap')); };
+    go.onclick = () => { if (scene) set('scene', 0); back.push(current); load(n, get('blendTap')); };
     del.textContent = '✕';
     del.setAttribute('aria-label', 'Remove favorite');
     del.onclick = () => set('fav:' + n, null);
@@ -770,6 +971,8 @@ onChange.push(was => {
     if (i.type === 'checkbox') i.checked = v; else if (document.activeElement !== i || i.type !== 'range' || was(i.dataset.k) !== v) i.value = v;
     show(i);
   }
+  const sNow = Math.min(3, Math.max(0, get('scene') | 0));
+  if (sNow !== scene) { scene = sNow; rain = scan = scope = null; canvas.hidden = !!scene; sc.hidden = !scene; lastChange = performance.now(); }
   listFavs();
   label();
   if (was('sharp') !== get('sharp')) resize();
@@ -795,9 +998,12 @@ function panel(mode) {
   document.body.classList.toggle('set', !!mode);
   if (mode === 'all') wake(); else sleep();
 }
-$('next').onclick = () => next(get('blendTap'));
-$('prev').onclick = previous;
-$('star').onclick = () => set('fav:' + current, isFav(current) ? null : true);
+// In a focus scene, ◀ ▶ step through the scenes instead of the music visuals.
+const forward = () => scene ? set('scene', scene % 3 + 1) : next(get('blendTap'));
+const backward = () => scene ? set('scene', (scene + 1) % 3 + 1) : previous();
+$('next').onclick = forward;
+$('prev').onclick = backward;
+$('star').onclick = () => { if (!scene) set('fav:' + current, isFav(current) ? null : true); };
 $('auto').onclick = () => set('auto', !get('auto'));
 $('open').onclick = () => panel($('panel').hidden ? 'all' : '');
 $('close').onclick = () => panel('');
@@ -811,10 +1017,11 @@ canvas.onclick = e => {
   const showing = !document.body.classList.contains('idle');
   if (!$('panel').hidden) panel('');
   else if (showing && !(mouse && side)) sleep();
-  else if (side > 0) next(get('blendTap'));
-  else if (side < 0) previous();
+  else if (side > 0) forward();
+  else if (side < 0) backward();
   else wake();
 };
+sc.onclick = canvas.onclick;
 if (navigator.standalone || !(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)) $('full').hidden = true;
 
 let idle, asleep = 0;
@@ -837,8 +1044,8 @@ addEventListener('keydown', e => {
   if (!$('intro').hidden) return;
   if (/^(INPUT|SELECT)$/.test(e.target.tagName) || (e.target.tagName === 'BUTTON' && e.key === ' ')) return;
   if (resting && /^( |Arrow)/.test(e.key)) return;
-  if (e.key === ' ' || e.key === 'ArrowRight') next(get('blendTap'));
-  else if (e.key === 'ArrowLeft') previous();
+  if (e.key === ' ' || e.key === 'ArrowRight') forward();
+  else if (e.key === 'ArrowLeft') backward();
   else if (e.key === 'f') toggleFull();
   else if (e.key === 's') $('star').click();
   else if (e.key === 'Escape') panel('');
