@@ -262,7 +262,7 @@ final class Server {
             let urls = [wifiAddress(), name].compactMap { $0 }.map { "http://\($0):\(port)/?k=\(key)" }
             send(c, 200, try? JSONEncoder().encode(urls), "application/json")
         default:
-            let files = ["/": "index.html", "/off.html": "", "/meadow.jpg": "", "/qrcode.js": "", "/butterchurn.min.js": "", "/butterchurnPresets.min.js": "", "/butterchurnPresetsExtra.min.js": ""]
+            let files = ["/": "index.html", "/off.html": "", "/meadow.jpg": "", "/qrcode.js": "", "/butterchurn.min.js": "", "/butterchurnPresets.min.js": "", "/butterchurnPresetsExtra.min.js": "", "/build-scenes.js": "", "/history-scenes.js": ""]
             guard let f = files[url.path] else { return send(c, 404) }
             let name = f.isEmpty ? String(url.path.dropFirst()) : f
             let data = try? Data(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("web/\(name)"))

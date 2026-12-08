@@ -140,7 +140,7 @@
   <header><span id="title">Settings</span> <button id="close" aria-label="Close settings">✕</button></header>
   <section>
   <h2>Style</h2>
-  <label>Show <select data-k="scene"><option value="0">Music visuals</option><option value="1">Code rain</option><option value="2">Radar</option><option value="3">Hyperspace</option><option value="4">Terminal</option><option value="5">Mission control</option><option value="6">Neon grid</option><option value="7">Night rain</option><option value="8">The lens</option></select></label>
+  <label>Show <select data-k="scene"><optgroup label="Music"><option value="0">Music visuals</option></optgroup><optgroup label="Focus"><option value="1">Code rain</option><option value="2">Radar</option><option value="3">Hyperspace</option><option value="4">Terminal</option><option value="5">Mission control</option><option value="6">Neon grid</option><option value="7">Night rain</option><option value="8">The lens</option></optgroup><optgroup label="Building"><option value="9">Block stacker</option><option value="10">City</option><option value="11">Construction site</option><option value="12">Brick model</option><option value="13">Blueprint</option><option value="14">Circuit board</option><option value="15">Maze</option></optgroup><optgroup label="History"><option value="16">Apollo 11 landing</option><option value="17">Bitcoin genesis block</option><option value="18">Linux 0.01</option><option value="19">Mars Pathfinder</option></optgroup></select></label>
   <h2>Changing visuals</h2>
   <label>Change automatically <input type="checkbox" data-k="auto"></label>
   <label class="slide">Change every <output></output><input type="range" data-k="every" data-u="s" min="5" max="300" step="5"></label>
@@ -188,6 +188,8 @@
 <script src="butterchurn.min.js"></script>
 <script src="butterchurnPresets.min.js"></script>
 <script src="butterchurnPresetsExtra.min.js"></script>
+<script src="build-scenes.js"></script>
+<script src="history-scenes.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 // The page runs in two places: served by the Mac app over plain http (the link carries its key), or from the site.
@@ -284,7 +286,9 @@ try {
 
 // --- Focus scenes: plain 2D drawings instead of the music visuals, much lighter to run. They follow the sound
 // (smoothed, so nothing jitters) and the pomodoro: calmer during a break.
-const sceneNames = ['', 'Code rain', 'Radar', 'Hyperspace', 'Terminal', 'Mission control', 'Neon grid', 'Night rain', 'The lens'];
+const sceneNames = ['', 'Code rain', 'Radar', 'Hyperspace', 'Terminal', 'Mission control', 'Neon grid', 'Night rain', 'The lens',
+  'Block stacker', 'City', 'Construction site', 'Brick model', 'Blueprint', 'Circuit board', 'Maze',
+  'Apollo 11 landing', 'Bitcoin genesis block', 'Linux 0.01', 'Mars Pathfinder'];
 const SCENES = sceneNames.length - 1;
 const sc = $('s'), g = sc.getContext('2d');
 const TAU = Math.PI * 2;
@@ -312,6 +316,12 @@ function focus() {
   const left = p.left || Math.max(0, p.ends - Date.now());
   return { rest: p.phase === 'rest', done: Math.min(1, Math.max(0, 1 - left / (p.total * 60000))), pom: true, left };
 }
+// How far the current build or replay has got, 0 to 1: the focus block while the pomodoro runs (done during the
+// break), otherwise a loop of `cycle` seconds that holds the finished result for 30 seconds before starting again.
+function progress(f, cycle = 600) {
+  if (f.pom) return f.rest ? 1 : f.done;
+  return Math.min(1, Date.now() / 1000 % (cycle + 30) / cycle);
+}
 const mono = px => `${Math.round(px)}px ui-monospace, Menlo, monospace`;
 const sans = (px, weight = 400) => `${weight} ${Math.round(px)}px -apple-system, system-ui, sans-serif`;
 const hex = n => (Math.random() * 16 ** n | 0).toString(16).padStart(n, '0');
@@ -319,7 +329,9 @@ const clock = ms => { const s = Math.ceil(ms / 1000); return Math.floor(s / 60) 
 function drawScene(dt) {
   const w = shown.timeByteArray, f = focus();
   hear(w, dt);
-  [null, rainDraw, radarDraw, warpDraw, termDraw, missionDraw, gridDraw, wetDraw, lensDraw][scene](w, dt, f, sc.width, sc.height, sc.width / innerWidth);
+  [null, rainDraw, radarDraw, warpDraw, termDraw, missionDraw, gridDraw, wetDraw, lensDraw,
+    stackDraw, cityDraw, craneDraw, brickDraw, blueprintDraw, circuitDraw, mazeDraw,
+    apolloDraw, genesisDraw, linuxDraw, pathfinderDraw][scene](w, dt, f, sc.width, sc.height, sc.width / innerWidth);
 }
 
 // Code rain: mirrored half-width katakana with digits and a few Latin letters, as in the films' digital rain.
