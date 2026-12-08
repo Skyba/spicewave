@@ -279,14 +279,16 @@ final class Server {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
     var server: Server?
     var activity: NSObjectProtocol?
     var relay: WKWebView?
+    var window: NSWindow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let menu = NSMenu(), item = NSMenuItem()
         item.submenu = NSMenu()
+        item.submenu!.addItem(withTitle: "Show window", action: #selector(showWindow), keyEquivalent: "n")
         item.submenu!.addItem(withTitle: "Open in browser", action: #selector(openPage), keyEquivalent: "o")
         item.submenu!.addItem(withTitle: "Quit Spicewave", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(item)
@@ -296,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         do {
             server = try Server(audio: SystemAudio())
             startRelay()
+            showWindow()
             // Nobody has watched for 10 minutes: quit, so nothing keeps running. Opening the app again brings it back.
             Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 if let s = self?.server, Date().timeIntervalSince(s.lastWatched) > 600 { NSApp.terminate(nil) }
@@ -328,6 +331,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.loadRelay() }
     }
+
+    // The visuals in a window of their own. Closing it frees its memory; the relay keeps serving paired devices.
+    @objc func showWindow() {
+        if window == nil {
+            let config = WKWebViewConfiguration()
+            config.preferences.isElementFullscreenEnabled = true
+            let view = WKWebView(frame: .zero, configuration: config)
+            view.load(URLRequest(url: URL(string: "http://localhost:\(port)/?k=\(key)")!))
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "Spicewave"
+            w.isReleasedWhenClosed = false
+            w.collectionBehavior = .fullScreenPrimary
+            w.contentView = view
+            w.delegate = self
+            w.setFrameAutosaveName("Spicewave")
+            if !w.setFrameUsingName("Spicewave") { w.center() }
+            window = w
+        }
+        window!.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ n: Notification) {
+        window?.contentView = nil
+        window = nil
+    }
+
+    // Clicking the Dock icon brings the window back.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    // The "Open in the Spicewave app" button on bps.basilev.com, which also starts the app if needed.
+    func application(_ app: NSApplication, open urls: [URL]) { showWindow() }
 
     @objc func openPage() {
         NSWorkspace.shared.open(URL(string: "http://localhost:\(port)/?k=\(key)")!)

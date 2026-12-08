@@ -30,6 +30,7 @@
   #pair a { color: #9cf; font-size: 12px; display: block; max-width: 220px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   #msg { pointer-events: none; }
   #msg button { margin-top: 8px; pointer-events: auto; }
+  #msg button + button { margin-left: 8px; }
   #ring { position: fixed; right: calc(18px + env(safe-area-inset-right)); touch-action: none; -webkit-touch-callout: none; top: calc(18px + env(safe-area-inset-top)); width: 76px; height: 76px; padding: 0;
     border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; --c: #ff7a59; }
   #ring.rest { background: #1dff7a; color: #022a12; --c: #022a12; box-shadow: 0 0 26px rgba(29,255,122,.75); }
@@ -206,12 +207,12 @@ if (!key) {
   if (follow) { store.set('follow', follow); if (location.hash.slice(1) !== follow) history.replaceState(null, '', '#' + follow); }
 }
 addEventListener('hashchange', () => location.reload());
-const say = (text, button) => {
+const say = (text, ...buttons) => {
   if ($('msg').dataset.t === text) return;
   $('msg').dataset.t = text;
   $('msg').textContent = text;
   $('msg').hidden = !text;
-  if (button) $('msg').append(document.createElement('br'), button);
+  if (buttons.length) $('msg').append(document.createElement('br'), ...buttons);
 };
 
 // --- Settings. Kept in this browser, and on the Mac when the page comes from the app, so devices share them.
@@ -452,13 +453,18 @@ share.onclick = async () => {
 };
 
 const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+// On a Mac with the Spicewave app, its own page hears the sound with no share dialog.
+const mac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
+const openApp = document.createElement('button');
+openApp.textContent = 'Open in the Spicewave app';
+openApp.onclick = () => { location.href = 'spicewave://open'; };
 setInterval(() => {
   if (follow) {
     if (!receiving()) say(stuck()[1]);
     else if (performance.now() - lastSound > 6000) say('Connected, but your computer is silent. Play something there.');
     else say('');
   } else if (sharing) say('');
-  else if (!key && canShare) { if ($('msg').hidden) say('To react to music, choose the entire screen and turn on system audio.', share); }
+  else if (!key && canShare) { if ($('msg').hidden) mac ? say('Have the Spicewave app? Open it here. Otherwise share this computer\'s sound: choose the entire screen and turn on system audio.', openApp, share) : say('To react to music, choose the entire screen and turn on system audio.', share); }
   else if (!key) say('This device cannot hear its own music. Open bps.basilev.com on a computer and scan its code here.');
   else if (!connected) say('Connecting to the Mac…');
   else if (performance.now() - lastSound > 6000) say('No sound from the Mac. Play something there. If it is already playing, allow Spicewave in System Settings → Privacy & Security → Screen & System Audio Recording.');

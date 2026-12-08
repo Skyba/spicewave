@@ -10,5 +10,6 @@
 	<key>LSMinimumSystemVersion</key><string>14.4</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAudioCaptureUsageDescription</key><string>Spicewave draws the sound this Mac is playing.</string>
+	<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Spicewave</string><key>CFBundleURLSchemes</key><array><string>spicewave</string></array></dict></array>
 </dict>
 </plist>
