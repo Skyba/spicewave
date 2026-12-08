@@ -140,7 +140,7 @@
   <header><span id="title">Settings</span> <button id="close" aria-label="Close settings">✕</button></header>
   <section>
   <h2>Style</h2>
-  <label>Show <select data-k="scene"><option value="0">Music visuals</option><option value="1">Code rain</option><option value="2">Scanner</option><option value="3">Oscilloscope</option></select></label>
+  <label>Show <select data-k="scene"><option value="0">Music visuals</option><option value="1">Code rain</option><option value="2">Radar</option><option value="3">Hyperspace</option><option value="4">Terminal</option><option value="5">Mission control</option><option value="6">Neon grid</option><option value="7">Night rain</option><option value="8">The lens</option></select></label>
   <h2>Changing visuals</h2>
   <label>Change automatically <input type="checkbox" data-k="auto"></label>
   <label class="slide">Change every <output></output><input type="range" data-k="every" data-u="s" min="5" max="300" step="5"></label>
@@ -283,197 +283,329 @@ try {
 }
 
 // --- Focus scenes: plain 2D drawings instead of the music visuals, much lighter to run. They follow the sound
-// (energy, beats) and the pomodoro: calmer during a break, and the code rain thins out as a focus block goes on.
-const sceneNames = ['', 'Code rain', 'Scanner', 'Oscilloscope'];
+// (smoothed, so nothing jitters) and the pomodoro: calmer during a break.
+const sceneNames = ['', 'Code rain', 'Radar', 'Hyperspace', 'Terminal', 'Mission control', 'Neon grid', 'Night rain', 'The lens'];
+const SCENES = sceneNames.length - 1;
 const sc = $('s'), g = sc.getContext('2d');
-let scene = 0, rain = null, scan = null, scope = null;
-let energy = 0, avg = 0, hit = false, lastHit = 0;
+const TAU = Math.PI * 2;
+let scene = 0, st = null; // st: the running scene's own state, rebuilt on resize or change
+let energy = 0, slow = 0, avg = 0, bass = 0, treble = 0, hit = false, lastHit = 0;
+const beats = [];
 function hear(w, dt) {
-  let sum = 0;
+  let sum = 0, lo = 0, hi = 0;
   for (let i = 0; i < 1024; i += 2) { const v = (w[i] - 128) / 128; sum += v * v; }
+  for (let i = 0; i < 1024; i += 16) { let t = 0; for (let j = 0; j < 16; j++) t += w[i + j] - 128; lo += Math.abs(t / 16); }
+  for (let i = 1; i < 1024; i++) hi += Math.abs(w[i] - w[i - 1]);
   const e = Math.min(1, Math.sqrt(sum / 512) * 2.5);
   energy += (e - energy) * Math.min(1, dt * 10);
+  slow += (e - slow) * Math.min(1, dt * 1.5);
   avg += (e - avg) * Math.min(1, dt * 0.8);
+  bass += (Math.min(1, lo / 64 / 128 * 4) - bass) * Math.min(1, dt * 3);
+  treble += (Math.min(1, hi / 1023 / 128 * 12) - treble) * Math.min(1, dt * 3);
   const now = performance.now();
   hit = e > avg * 1.3 + 0.03 && now - lastHit > 250;
-  if (hit) lastHit = now;
+  if (hit) { lastHit = now; beats.push(now); if (beats.length > 17) beats.shift(); }
 }
 function focus() {
   const p = get('pom') && pomodoro();
-  if (!p) return { rest: false, done: 0, pom: false };
+  if (!p) return { rest: false, done: 0, pom: false, left: 0 };
   const left = p.left || Math.max(0, p.ends - Date.now());
-  return { rest: p.phase === 'rest', done: Math.min(1, Math.max(0, 1 - left / (p.total * 60000))), pom: true };
+  return { rest: p.phase === 'rest', done: Math.min(1, Math.max(0, 1 - left / (p.total * 60000))), pom: true, left };
 }
 const mono = px => `${Math.round(px)}px ui-monospace, Menlo, monospace`;
+const sans = (px, weight = 400) => `${weight} ${Math.round(px)}px -apple-system, system-ui, sans-serif`;
+const hex = n => (Math.random() * 16 ** n | 0).toString(16).padStart(n, '0');
+const clock = ms => { const s = Math.ceil(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function drawScene(dt) {
   const w = shown.timeByteArray, f = focus();
   hear(w, dt);
-  [null, rainDraw, scanDraw, scopeDraw][scene](w, dt, f, sc.width, sc.height, sc.width / innerWidth);
+  [null, rainDraw, radarDraw, warpDraw, termDraw, missionDraw, gridDraw, wetDraw, lensDraw][scene](w, dt, f, sc.width, sc.height, sc.width / innerWidth);
 }
 
-const GLYPHS = '0123456789ABCDEF<>+=*:/|[]#%&?∆∑≡◊';
-const pick = () => GLYPHS[Math.random() * GLYPHS.length | 0];
+// Code rain: mirrored half-width katakana with digits and a few Latin letters, as in the films' digital rain.
+const KANA = [...Array(56)].map((_, i) => String.fromCharCode(0xff66 + i)).join('');
+const GLYPHS = KANA + '0123456789' + 'Z:.=*+-<>¦|';
+function glyph(x, y) {
+  const ch = GLYPHS[Math.random() * GLYPHS.length | 0];
+  if (ch >= '0' && ch <= '9') g.fillText(ch, x, y);
+  else { g.setTransform(-1, 0, 0, 1, 2 * x, 0); g.fillText(ch, x, y); g.setTransform(1, 0, 0, 1, 0, 0); }
+}
 function rainDraw(w, dt, f, W, H) {
-  if (!rain) {
+  if (!st) {
     const fs = Math.max(14, Math.round(H / 40));
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-    rain = { fs, rows: Math.ceil(H / fs), cols: Array.from({ length: Math.ceil(W / fs) }, () => ({ y: -Math.random() * 30, v: 6 + Math.random() * 10, on: Math.random() < 0.7, boost: 0, last: -1 })) };
+    st = { fs, flash: 0, rows: Math.ceil(H / fs), cols: Array.from({ length: Math.ceil(W / fs) }, () => ({ y: -Math.random() * 30, v: 6 + Math.random() * 10, on: Math.random() < 0.7, boost: 0, last: -1 })) };
   }
-  const { fs, rows, cols } = rain;
-  const density = f.rest ? 0.25 : 0.9 - 0.5 * f.done;
-  const pace = (0.45 + 1.6 * energy) * (f.rest ? 0.35 : 1);
+  const { fs, rows, cols } = st;
+  const density = f.rest ? 0.25 : 0.95 - 0.45 * f.done;
+  const pace = (0.3 + 2.4 * energy) * (f.rest ? 0.35 : 1);
   g.fillStyle = `rgba(0,0,0,${1 - Math.pow(0.93, dt * 60)})`;
   g.fillRect(0, 0, W, H);
   g.font = mono(fs);
   g.textAlign = 'center'; g.textBaseline = 'top';
-  if (hit) for (let i = 0; i < 3; i++) cols[Math.random() * cols.length | 0].boost = 1;
+  // A beat sends a burst down several columns, wakes sleeping ones and brightens the whole rain for a moment.
+  if (hit && !f.rest) {
+    st.flash = 1;
+    for (let i = 0; i < Math.ceil(cols.length / 8); i++) cols[Math.random() * cols.length | 0].boost = 1;
+    for (const c of cols) if (!c.on && Math.random() < 0.15) Object.assign(c, { on: true, y: -Math.random() * 4, last: -1 });
+  }
+  st.flash = Math.max(0, st.flash - dt * 3);
+  const trail = `rgb(${Math.round(30 + 110 * st.flash)},${Math.round(f.rest ? 150 : 205 + 50 * st.flash)},${Math.round(f.rest ? 110 : 100 + 90 * st.flash)})`;
   cols.forEach((c, x) => {
     if (!c.on) {
       if (Math.random() < density * dt * 0.6) Object.assign(c, { on: true, y: -Math.random() * 8, last: -1, v: 6 + Math.random() * 10 });
       return;
     }
-    c.boost = Math.max(0, c.boost - dt * 1.5);
-    c.y += c.v * pace * (1 + 2 * c.boost) * dt;
+    c.boost = Math.max(0, c.boost - dt * 1.2);
+    c.y += c.v * pace * (1 + 2.5 * c.boost) * dt;
     const row = Math.floor(c.y), cx = x * fs + fs / 2;
     for (let r = c.last + 1; r <= row; r++) {
       if (r < 0) continue;
       if (c.last >= 0) {
         g.fillStyle = '#000'; g.fillRect(x * fs, c.last * fs, fs, fs);
-        g.fillStyle = f.rest ? '#1f7a58' : '#2bd673'; g.fillText(pick(), cx, c.last * fs);
+        g.fillStyle = trail; glyph(cx, c.last * fs);
       }
-      g.fillStyle = c.boost > 0.3 ? '#ffffff' : '#c8ffdc'; g.fillText(pick(), cx, r * fs);
+      g.fillStyle = c.boost > 0.3 ? '#ffffff' : '#c8ffdc'; glyph(cx, r * fs);
       c.last = r;
     }
     if (row > rows + 4) { c.on = Math.random() < density; c.y = -Math.random() * 8; c.last = -1; }
   });
 }
 
-const WORDS = ['SCAN', 'TRACE', 'MATCH', 'SYNC', 'PARSE', 'INDEX', 'LOCK', 'READ', 'MAP', 'CHECK', 'SORT', 'LINK'];
-const hex = n => (Math.random() * 16 ** n | 0).toString(16).toUpperCase().padStart(n, '0');
-function scanInit(W, H) {
-  const ww = Math.round(W * 1.4), world = document.createElement('canvas');
-  world.width = ww; world.height = H;
-  const c = world.getContext('2d');
-  const sky = c.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#060000'); sky.addColorStop(1, '#1c0302');
-  c.fillStyle = sky; c.fillRect(0, 0, ww, H);
-  const base = H * 0.72, things = [];
-  for (const [shade, tall, near] of [['#140202', 0.5, false], ['#260504', 0.36, true]]) {
-    for (let x = 0; x < ww;) {
-      const bw = W * (0.03 + Math.random() * 0.07), bh = H * (0.08 + Math.random() * tall);
-      c.fillStyle = shade; c.fillRect(x, base - bh, bw, bh);
-      c.fillStyle = 'rgba(255,70,40,.12)';
-      for (let wy = base - bh + H * 0.015; wy < base - H * 0.01; wy += H * 0.022)
-        for (let wx = x + W * 0.005; wx < x + bw - W * 0.006; wx += W * 0.012) if (Math.random() < 0.3) c.fillRect(wx, wy, W * 0.004, H * 0.007);
-      if (near) things.push({ x, y: base - bh, w: bw, h: Math.min(bh, H * 0.2) });
-      x += bw + Math.random() * W * 0.012;
-    }
-  }
-  c.strokeStyle = 'rgba(255,40,20,.16)'; c.lineWidth = 1;
-  c.beginPath();
-  for (let i = 1; i < 14; i++) { const y = base + (H - base) * (i / 14) ** 2; c.moveTo(0, y); c.lineTo(ww, y); }
-  for (let i = -24; i <= 24; i++) { c.moveTo(ww / 2 + i * ww / 48, base); c.lineTo(ww / 2 + i * ww / 8, H); }
-  c.stroke();
-  scan = { world, things, t: 0, line: 0, target: null, held: 0, log: [], due: 0, id: 0 };
-}
-function brackets(x, y, w, h, l) {
-  g.beginPath();
-  for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
-    g.moveTo(px + dx * l, py); g.lineTo(px, py); g.lineTo(px, py + dy * l);
-  }
+// Radar: a slow sweep; contacts light up as the arm passes and fade over the turn. Beats bring new contacts.
+const contact = () => ({ r: 0.15 + Math.random() * 0.78, t: Math.random() * TAU, v: (Math.random() - 0.5) * 0.03, glow: 0 });
+function radarDraw(w, dt, f, W, H, k) {
+  if (!st) st = { a: -Math.PI / 2, blips: Array.from({ length: 7 }, contact) };
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
+  const turn = (f.rest ? 0.1 : 0.2 + 0.1 * slow) * TAU, step = turn * dt;
+  st.a = (st.a + step) % TAU;
+  g.fillStyle = '#010604'; g.fillRect(0, 0, W, H);
+  const disc = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+  disc.addColorStop(0, '#062418'); disc.addColorStop(1, '#03110b');
+  g.fillStyle = disc; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(80,255,180,.13)'; g.lineWidth = k; g.beginPath();
+  for (let i = 1; i <= 4; i++) { g.moveTo(cx + R * i / 4, cy); g.arc(cx, cy, R * i / 4, 0, TAU); }
+  g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R);
+  for (let i = 0; i < 72; i++) { const a = i / 72 * TAU, l = i % 6 ? 0.97 : 0.93; g.moveTo(cx + Math.cos(a) * R * l, cy + Math.sin(a) * R * l); g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); }
   g.stroke();
-}
-function scanDraw(w, dt, f, W, H, k) {
-  if (!scan) scanInit(W, H);
-  const s = scan, calm = f.rest ? 0.4 : 1, fs = Math.max(11 * k, H / 62);
-  s.t += dt * calm;
-  const pan = (s.world.width - W) * (0.5 + 0.5 * Math.sin(s.t * 0.05));
-  g.drawImage(s.world, -pan, 0);
-  // The sweep: a soft band with a bright edge, faster with the music.
-  s.line = (s.line + dt * (0.16 + 0.5 * energy) * calm) % 1.25;
-  const ly = s.line * H, band = H * 0.12;
-  const grad = g.createLinearGradient(0, ly - band, 0, ly);
-  grad.addColorStop(0, 'rgba(255,40,20,0)'); grad.addColorStop(1, 'rgba(255,40,20,.2)');
-  g.fillStyle = grad; g.fillRect(0, ly - band, W, band);
-  g.fillStyle = 'rgba(255,110,80,.75)'; g.fillRect(0, ly, W, Math.max(1, k));
-  // A target: brackets close in, lock, analyse, then move on (sooner on a beat).
-  s.held += dt;
-  if (!s.target || s.held > (f.rest ? 7 : 3.5) || (hit && s.held > 1 && !f.rest)) {
-    const seen = s.things.filter(t => t.x - pan > W * 0.06 && t.x + t.w - pan < W * 0.66);
-    if (seen.length) s.target = { ...seen[Math.random() * seen.length | 0], id: ++s.id, range: 20 + Math.random() * 400, match: 0.55 + Math.random() * 0.44 };
-    s.held = 0;
+  const trail = 1.4, cg = g.createConicGradient(st.a - trail, cx, cy);
+  cg.addColorStop(0, 'rgba(60,255,170,0)'); cg.addColorStop(trail / TAU, `rgba(60,255,170,${0.22 + 0.12 * slow})`); cg.addColorStop(Math.min(1, trail / TAU + 0.001), 'rgba(60,255,170,0)');
+  g.fillStyle = cg; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, st.a - trail, st.a); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(140,255,205,.85)'; g.lineWidth = 1.5 * k;
+  g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(st.a) * R, cy + Math.sin(st.a) * R); g.stroke();
+  if (hit && !f.rest && Math.random() < 0.35) st.blips[Math.random() * st.blips.length | 0] = contact();
+  for (const b of st.blips) {
+    b.t = (b.t + b.v * dt + TAU) % TAU;
+    if ((st.a - b.t + TAU) % TAU < step + 0.002) b.glow = 0.6 + 0.4 * slow;
+    b.glow *= Math.pow(0.55, dt);
+    if (b.glow < 0.02) continue;
+    const x = cx + Math.cos(b.t) * b.r * R, y = cy + Math.sin(b.t) * b.r * R, r = R * 0.035;
+    const dot = g.createRadialGradient(x, y, 0, x, y, r);
+    dot.addColorStop(0, `rgba(190,255,220,${b.glow})`); dot.addColorStop(1, 'rgba(60,255,170,0)');
+    g.fillStyle = dot; g.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  g.lineWidth = Math.max(1, 1.5 * k);
-  g.strokeStyle = 'rgba(255,60,40,.95)'; g.fillStyle = 'rgba(255,110,80,.95)';
-  g.font = mono(fs); g.textAlign = 'left'; g.textBaseline = 'top';
-  const T = s.target;
-  if (T) {
-    const a = Math.min(1, s.held / 0.4), grow = (1 - a) ** 2 * W * 0.08;
-    const x = T.x - pan - grow, y = T.y - grow, bw = T.w + 2 * grow, bh = T.h + 2 * grow;
-    brackets(x, y, bw, bh, Math.min(bw, bh) * 0.25);
-    if (a === 1) {
-      const cx = x + bw / 2, cy = y + bh / 2, r = Math.min(bw, bh) * 0.18;
-      g.beginPath(); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r); g.stroke();
-      const n = Math.min(5, Math.floor(s.held * 2));
-      ['TGT ' + String(T.id).padStart(3, '0'), 'RANGE ' + T.range.toFixed(1) + ' M', 'MATCH ' + Math.round(T.match * 100) + '%', 'ANALYSIS ' + '▮'.repeat(n) + '▯'.repeat(5 - n)]
-        .forEach((t, i) => g.fillText(t, x + bw + fs, y + i * fs * 1.3));
-    }
-  }
-  // Top left: what the system is doing.
-  const bars = Math.round(energy * 10);
-  [f.rest ? 'STANDBY' : 'FOCUS MODE', f.pom ? 'PROGRESS ' + Math.round(f.done * 100) + '%' : 'TRACKING', 'SIGNAL ' + '|'.repeat(bars) + '.'.repeat(10 - bars)]
-    .forEach((t, i) => g.fillText(t, W * 0.04, H * 0.05 + i * fs * 1.4));
-  // Right: a running log, faster with the music.
-  s.due += dt * (3 + 25 * energy) * calm;
-  while (s.due >= 1) { s.due--; s.log.push(hex(4) + ' ' + hex(4) + ' ' + WORDS[Math.random() * WORDS.length | 0]); if (s.log.length > 60) s.log.shift(); }
-  const lines = Math.floor(H * 0.8 / (fs * 1.25));
-  s.log.slice(-lines).forEach((t, i, arr) => {
-    g.globalAlpha = 0.25 + 0.7 * (i + 1) / arr.length;
-    g.fillText(t, W * 0.76, H * 0.08 + i * fs * 1.25);
-  });
-  g.globalAlpha = 1;
-  // Bottom left: the sound as level bars.
-  const n = 48, bx = W * 0.04, by = H * 0.94, bwid = W * 0.3 / n;
-  for (let b = 0; b < n; b++) {
-    let m = 0;
-    for (let i = b * 21; i < b * 21 + 21; i++) m = Math.max(m, Math.abs(w[i] - 128));
-    const h = Math.max(k, (m / 128) * H * 0.08);
-    g.fillRect(bx + b * bwid, by - h, bwid * 0.6, h);
-  }
-  // Screen corners.
-  g.strokeStyle = 'rgba(255,60,40,.5)';
-  brackets(W * 0.02, H * 0.025, W * 0.96, H * 0.95, Math.min(W, H) * 0.05);
 }
 
-function scopeDraw(w, dt, f, W, H, k) {
-  if (!scope) { scope = { gain: 2 }; g.fillStyle = '#010b06'; g.fillRect(0, 0, W, H); }
-  // Phosphor persistence: the old trace fades instead of vanishing.
-  g.fillStyle = `rgba(1,11,6,${1 - Math.pow(0.55, dt * 60)})`;
-  g.fillRect(0, 0, W, H);
-  const m = Math.min(W, H) * 0.07, gw = W - 2 * m, gh = H - 2 * m;
-  const col = f.rest ? '120,210,255' : '90,255,150';
-  g.strokeStyle = `rgba(${col},.1)`; g.lineWidth = k;
-  g.beginPath();
-  for (let i = 0; i <= 10; i++) { const x = m + gw * i / 10; g.moveTo(x, m); g.lineTo(x, m + gh); }
-  for (let i = 0; i <= 8; i++) { const y = m + gh * i / 8; g.moveTo(m, y); g.lineTo(m + gw, y); }
-  for (let i = 0; i <= 50; i++) { const x = m + gw * i / 50; g.moveTo(x, m + gh / 2 - 4 * k); g.lineTo(x, m + gh / 2 + 4 * k); }
-  g.stroke();
-  // Trigger on a rising crossing so the wave stands still, and keep it a readable height.
-  let t0 = 0, peak = 0;
-  for (let i = 1; i < 512; i++) if (w[i - 1] < 128 && w[i] >= 128) { t0 = i; break; }
-  for (let i = 0; i < 1024; i++) peak = Math.max(peak, Math.abs(w[i] - 128));
-  const want = Math.min(4, Math.max(1, 0.75 / Math.max(peak / 128, 0.02)));
-  scope.gain += (want - scope.gain) * Math.min(1, dt * 2);
-  g.beginPath();
-  for (let i = 0; i < 512; i++) {
-    const x = m + gw * i / 511, y = m + gh / 2 - (w[t0 + i] - 128) / 128 * gh / 2 * scope.gain;
-    if (i) g.lineTo(x, y); else g.moveTo(x, y);
+// Hyperspace: stars stream past, faster as the music builds; a slow drift during a break.
+const star = far => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: far ? 1 : Math.random() });
+function warpDraw(w, dt, f, W, H, k) {
+  if (!st) st = { stars: Array.from({ length: 450 }, () => star(false)), v: 0.2 };
+  st.v += ((f.rest ? 0.05 : 0.12 + 0.9 * slow) - st.v) * Math.min(1, dt * 1.2);
+  g.fillStyle = '#000005'; g.fillRect(0, 0, W, H);
+  const cx = W / 2, cy = H / 2, s = Math.max(W, H) * 0.3, tail = 0.05 + st.v * 0.12;
+  const paths = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+  for (const p of st.stars) {
+    p.z -= st.v * dt;
+    const x1 = cx + p.x / p.z * s, y1 = cy + p.y / p.z * s;
+    if (p.z <= 0.03 || x1 < 0 || x1 > W || y1 < 0 || y1 > H) { Object.assign(p, star(true)); continue; }
+    const z0 = Math.min(1, p.z + st.v * tail);
+    const path = paths[Math.min(3, Math.floor((1 - p.z) * 4))];
+    path.moveTo(cx + p.x / z0 * s, cy + p.y / z0 * s); path.lineTo(x1, y1);
   }
-  g.lineJoin = 'round';
-  g.strokeStyle = `rgba(${col},.16)`; g.lineWidth = 7 * k; g.stroke();
-  g.strokeStyle = `rgba(${col},.95)`; g.lineWidth = 1.6 * k; g.stroke();
-  g.fillStyle = `rgba(${col},.5)`; g.font = mono(Math.max(11 * k, H / 64)); g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillText('CH1   ×' + scope.gain.toFixed(1) + '   1 ms/div   TRIG ↑' + (f.rest ? '   BREAK' : ''), m, m + gh + m / 2);
+  g.lineCap = 'round';
+  paths.forEach((path, i) => { g.strokeStyle = `rgba(210,228,255,${0.25 + i * 0.25})`; g.lineWidth = (0.6 + i * 0.7) * k; g.stroke(path); });
+}
+
+// Terminal: an amber screen quietly typing a work log, faster with the music.
+function logLine(f) {
+  const d = new Date(), ts = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+  if (f.rest) return ts + '  break. all systems idle.';
+  const n = Math.random() * 400 | 0;
+  const pick = [
+    () => `unit ${hex(4)} compiled          ok`,
+    () => `sync ${n} of ${n + (Math.random() * 90 | 0)} records          ok`,
+    () => `index rebuilt in ${Math.random() * 900 | 0} ms`,
+    () => `checksum ${hex(8)}          verified`,
+    () => `cache warm, ${Math.random() * 99 | 0}% hit rate`,
+    () => f.pom ? `focus block ${Math.round(f.done * 100)}% done, ${clock(f.left)} left` : `queue empty, waiting`,
+  ];
+  return ts + '  ' + pick[Math.random() * pick.length | 0]();
+}
+function termDraw(w, dt, f, W, H, k) {
+  const fs = Math.max(14 * k, H / 30), lh = fs * 1.55, m = Math.min(W, H) * 0.07, rows = Math.floor((H - 2 * m) / lh) - 1;
+  if (!st) {
+    const tex = document.createElement('canvas'); tex.width = 1; tex.height = Math.max(3, Math.round(3 * k));
+    const t = tex.getContext('2d'); t.fillStyle = 'rgba(0,0,0,.28)'; t.fillRect(0, 0, 1, Math.max(1, Math.round(k)));
+    st = { lines: [], cur: '', next: logLine(f), due: 0, wait: 0, lines0: 'spicewave work log', scan: g.createPattern(tex, 'repeat') };
+  }
+  if (st.wait > 0) st.wait -= dt;
+  else {
+    st.due += dt * (f.rest ? 6 : 14 + 45 * slow);
+    while (st.due >= 1 && st.cur.length < st.next.length) { st.cur += st.next[st.cur.length]; st.due--; }
+    if (st.cur.length >= st.next.length) { st.lines.push(st.cur); st.cur = ''; st.next = logLine(f); st.wait = f.rest ? 2.5 : 0.25 + Math.random() * 0.6; st.due = 0; if (st.lines.length > rows) st.lines.shift(); }
+  }
+  g.fillStyle = '#0c0700'; g.fillRect(0, 0, W, H);
+  g.font = mono(fs); g.textAlign = 'left'; g.textBaseline = 'top';
+  g.shadowColor = 'rgba(255,170,60,.6)'; g.shadowBlur = 6 * k;
+  g.fillStyle = 'rgba(255,184,90,.5)'; g.fillText(st.lines0, m, m);
+  const shownLines = [...st.lines, st.cur];
+  shownLines.forEach((t, i) => { g.fillStyle = `rgba(255,184,90,${0.45 + 0.55 * (i + 1) / shownLines.length})`; g.fillText(t, m, m + (i + 1.5) * lh); });
+  if (performance.now() % 1000 < 550) { const x = m + g.measureText(st.cur).width + fs * 0.1; g.fillStyle = '#ffb85a'; g.fillRect(x, m + (shownLines.length + 0.5) * lh, fs * 0.6, fs); }
+  g.shadowBlur = 0;
+  g.fillStyle = st.scan; g.fillRect(0, 0, W, H);
+  const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.7)');
+  g.fillStyle = v; g.fillRect(0, 0, W, H);
+}
+
+// Mission control: a clean board of real readings from the music and the timer, around a big countdown.
+function missionDraw(w, dt, f, W, H, k) {
+  if (!st) st = { hist: [[], [], []], due: 0 };
+  st.due += dt;
+  if (st.due > 0.05) { st.due = 0; [slow, bass, treble].forEach((v, i) => { st.hist[i].push(v); if (st.hist[i].length > 240) st.hist[i].shift(); }); }
+  g.fillStyle = '#040a14'; g.fillRect(0, 0, W, H);
+  const m = Math.min(W, H) * 0.06, ink = f.rest ? '120,220,200' : '140,190,255';
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const d = new Date();
+  g.fillStyle = `rgba(${ink},.7)`; g.font = sans(Math.max(12 * k, H / 48), 600);
+  g.fillText(f.pom ? (f.rest ? 'BREAK' : 'FOCUS BLOCK') : 'MISSION TIME', W / 2, H * 0.2);
+  g.fillStyle = '#eef4ff'; g.font = sans(Math.min(W / 7, H / 4.5), 200);
+  g.fillText(f.pom ? 'T−' + clock(f.left) : d.toTimeString().slice(0, 8), W / 2, H * 0.2 + Math.min(W / 7, H / 4.5));
+  // Three graphs: overall level, low end, high end.
+  const gy = H * 0.56, gh = H * 0.22, gw = (W - 2 * m - 2 * m * 0.6) / 3;
+  ['SIGNAL', 'LOW', 'HIGH'].forEach((name, i) => {
+    const x = m + i * (gw + m * 0.6), h = st.hist[i];
+    g.strokeStyle = `rgba(${ink},.25)`; g.lineWidth = k; g.strokeRect(x, gy, gw, gh);
+    g.textAlign = 'left'; g.fillStyle = `rgba(${ink},.7)`; g.font = sans(Math.max(11 * k, H / 60), 600);
+    g.fillText(name, x, gy - gh * 0.08);
+    g.textAlign = 'right'; g.fillStyle = '#eef4ff'; g.font = sans(Math.max(13 * k, H / 40), 300);
+    g.fillText(String(Math.round((h[h.length - 1] || 0) * 100)).padStart(2, '0'), x + gw, gy - gh * 0.08);
+    g.beginPath();
+    h.forEach((v, j) => { const px = x + gw * j / 239, py = gy + gh - Math.min(1, v) * gh * 0.9; if (j) g.lineTo(px, py); else g.moveTo(px, py); });
+    g.strokeStyle = `rgba(${ink},.95)`; g.lineWidth = 1.5 * k; g.stroke();
+  });
+  // Bottom line: tempo from the beats, block progress.
+  const gaps = beats.slice(1).map((t, i) => t - beats[i]).filter(x => x < 1500).sort((a, b) => a - b);
+  const bpm = gaps.length > 4 && performance.now() - beats[beats.length - 1] < 4000 ? Math.round(60000 / gaps[gaps.length >> 1]) : 0;
+  const by = H * 0.9;
+  g.textAlign = 'left'; g.fillStyle = `rgba(${ink},.7)`; g.font = sans(Math.max(11 * k, H / 60), 600);
+  g.fillText('TEMPO  ' + (bpm ? bpm + ' BPM' : '—'), m, by);
+  if (f.pom) {
+    const px = W * 0.4, pw = W - m - px;
+    g.fillText('PROGRESS', px, by);
+    g.fillStyle = `rgba(${ink},.2)`; g.fillRect(px + W * 0.09, by - H * 0.012, pw - W * 0.09, H * 0.008);
+    g.fillStyle = `rgba(${ink},.95)`; g.fillRect(px + W * 0.09, by - H * 0.012, (pw - W * 0.09) * f.done, H * 0.008);
+  }
+}
+
+// Neon grid: an endless floor running toward a striped sun, pulsing with the low end.
+function gridDraw(w, dt, f, W, H, k) {
+  const hz = H * 0.58, cx = W / 2;
+  if (!st) {
+    const R = Math.min(W, H) * 0.24, sun = document.createElement('canvas');
+    sun.width = sun.height = Math.ceil(2 * R);
+    const c = sun.getContext('2d'), gr = c.createLinearGradient(0, 0, 0, 2 * R);
+    gr.addColorStop(0, '#ffe08a'); gr.addColorStop(0.55, '#ff7a59'); gr.addColorStop(1, '#ff2e88');
+    c.fillStyle = gr; c.beginPath(); c.arc(R, R, R, 0, TAU); c.fill();
+    c.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 7; i++) { const y = R * (1.05 + i * 0.14), t = R * (0.02 + i * 0.012); c.fillRect(0, y, 2 * R, t); }
+    const ridge = [];
+    for (let x = 0; x <= W; x += W / 40) ridge.push([x, hz - H * (0.03 + 0.09 * Math.abs(Math.sin(x / W * 7.3)) * Math.random())]);
+    st = { sun, R, ridge, off: 0, v: 1 };
+  }
+  st.v += ((f.rest ? 0.25 : 0.6 + 2.2 * slow) - st.v) * Math.min(1, dt * 1.5);
+  st.off = (st.off + st.v * dt) % 1;
+  const sky = g.createLinearGradient(0, 0, 0, hz);
+  sky.addColorStop(0, '#07000f'); sky.addColorStop(1, '#2b0a3d');
+  g.fillStyle = sky; g.fillRect(0, 0, W, hz);
+  g.drawImage(st.sun, cx - st.R, hz - st.R * 1.55);
+  g.beginPath(); g.moveTo(0, hz); st.ridge.forEach(([x, y]) => g.lineTo(x, y)); g.lineTo(W, hz); g.closePath();
+  g.fillStyle = '#0d0220'; g.fill();
+  g.strokeStyle = 'rgba(80,220,255,.55)'; g.lineWidth = 1.2 * k; g.stroke();
+  g.fillStyle = '#05000c'; g.fillRect(0, hz, W, H - hz);
+  const lines = new Path2D(), depth = H - hz;
+  for (let i = 0; i < 26; i++) { const z = i + 1 - st.off, y = hz + depth / z; if (y > H) continue; lines.moveTo(0, y); lines.lineTo(W, y); }
+  for (let j = -22; j <= 22; j++) { lines.moveTo(cx + j * W * 0.02, hz); lines.lineTo(cx + j * W * 0.16, H + depth * 2); }
+  const glow = 0.35 + 0.65 * bass;
+  g.save(); g.beginPath(); g.rect(0, hz, W, H - hz); g.clip();
+  g.strokeStyle = `rgba(255,60,220,${0.18 * glow})`; g.lineWidth = 6 * k; g.stroke(lines);
+  g.strokeStyle = `rgba(255,110,235,${0.5 + 0.5 * glow})`; g.lineWidth = 1.3 * k; g.stroke(lines);
+  g.restore();
+  const haze = g.createLinearGradient(0, hz - H * 0.06, 0, hz + H * 0.08);
+  haze.addColorStop(0, 'rgba(255,60,200,0)'); haze.addColorStop(0.5, `rgba(255,60,200,${0.12 + 0.18 * bass})`); haze.addColorStop(1, 'rgba(255,60,200,0)');
+  g.fillStyle = haze; g.fillRect(0, hz - H * 0.06, W, H * 0.14);
+}
+
+// Night rain: city lights out of focus behind a wet window; drops gather and slide; the lights breathe with the music.
+function wetDraw(w, dt, f, W, H, k) {
+  if (!st) {
+    const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
+    const c = bg.getContext('2d'), sky = c.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#05060c'); sky.addColorStop(1, '#0d0b14');
+    c.fillStyle = sky; c.fillRect(0, 0, W, H);
+    const hues = ['255,170,90', '255,110,90', '255,215,140', '110,180,255', '160,140,255'];
+    for (let i = 0; i < 90; i++) {
+      const x = Math.random() * W, y = H * (0.3 + 0.7 * Math.random() ** 0.7), r = Math.min(W, H) * (0.01 + Math.random() * 0.06);
+      const col = hues[Math.random() * hues.length | 0], gr = c.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(${col},${0.15 + Math.random() * 0.3})`); gr.addColorStop(0.7, `rgba(${col},.06)`); gr.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = gr; c.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    st = { bg, drops: [], streaks: Array.from({ length: 90 }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 0.6 + Math.random() * 0.6 })) };
+  }
+  const calm = f.rest ? 0.4 : 1;
+  g.globalAlpha = 0.55 + 0.45 * slow; g.drawImage(st.bg, 0, 0); g.globalAlpha = 1;
+  // Rain beyond the glass.
+  g.strokeStyle = 'rgba(180,200,255,.07)'; g.lineWidth = k; g.beginPath();
+  for (const s of st.streaks) {
+    s.y += s.v * H * dt * 1.4 * calm; s.x -= s.v * W * dt * 0.08 * calm;
+    if (s.y > H) { s.y = -H * 0.05; s.x = Math.random() * W * 1.1; }
+    g.moveTo(s.x, s.y); g.lineTo(s.x + W * 0.006, s.y - H * 0.05);
+  }
+  g.stroke();
+  // Drops on the glass: most sit still, some grow heavy and slide, more of them as the music builds.
+  if (st.drops.length < 160 && Math.random() < dt * (6 + 30 * slow) * calm) st.drops.push({ x: Math.random() * W, y: Math.random() * H, r: Math.min(W, H) * (0.002 + Math.random() * 0.006), v: 0, life: 20 + Math.random() * 40 });
+  st.drops = st.drops.filter(d => {
+    d.life -= dt;
+    if (!d.v && d.r > Math.min(W, H) * 0.006 && Math.random() < dt * 0.15 * calm) d.v = H * 0.05;
+    if (d.v) { d.v = Math.min(H * 0.35, d.v + H * 0.2 * dt); d.y += d.v * dt; g.strokeStyle = 'rgba(200,215,255,.08)'; g.lineWidth = d.r * 0.8; g.beginPath(); g.moveTo(d.x, d.y - d.v * 0.25); g.lineTo(d.x, d.y); g.stroke(); }
+    const gr = g.createRadialGradient(d.x - d.r * 0.3, d.y - d.r * 0.3, 0, d.x, d.y, d.r);
+    gr.addColorStop(0, 'rgba(255,255,255,.5)'); gr.addColorStop(0.4, 'rgba(190,205,240,.16)'); gr.addColorStop(1, 'rgba(10,12,20,.35)');
+    g.fillStyle = gr; g.beginPath(); g.arc(d.x, d.y, d.r, 0, TAU); g.fill();
+    return d.life > 0 && d.y < H + d.r;
+  });
+}
+
+// The lens: a single glowing eye that breathes with the music. Warm while focusing, cool during a break.
+function lensDraw(w, dt, f, W, H) {
+  if (!st) st = { flare: 0, warm: f.rest ? 0 : 1 };
+  st.flare = Math.max(hit && !f.rest ? 1 : 0, st.flare - dt * 1.2);
+  st.warm += ((f.rest ? 0 : 1) - st.warm) * Math.min(1, dt * 0.5);
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.17, i = 0.45 + 0.4 * slow + 0.15 * st.flare;
+  const mix = (a, b) => a.map((v, j) => Math.round(b[j] + (v - b[j]) * st.warm)).join(',');
+  const core = mix([255, 60, 30], [60, 160, 255]), deep = mix([110, 12, 4], [8, 40, 90]), hot = mix([255, 236, 200], [220, 240, 255]);
+  g.fillStyle = '#030303'; g.fillRect(0, 0, W, H);
+  const halo = g.createRadialGradient(cx, cy, R, cx, cy, R * 4);
+  halo.addColorStop(0, `rgba(${core},${0.18 * i})`); halo.addColorStop(1, `rgba(${core},0)`);
+  g.fillStyle = halo; g.fillRect(0, 0, W, H);
+  const rim = g.createRadialGradient(cx, cy, R * 1.02, cx, cy, R * 1.5);
+  rim.addColorStop(0, '#060606'); rim.addColorStop(0.15, '#3a3a3c'); rim.addColorStop(0.5, '#151516'); rim.addColorStop(1, '#070707');
+  g.fillStyle = rim; g.beginPath(); g.arc(cx, cy, R * 1.5, 0, TAU); g.fill();
+  const r = R * (0.94 + 0.06 * slow), glass = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+  glass.addColorStop(0, `rgba(${hot},${Math.min(1, 0.5 + i)})`); glass.addColorStop(0.07 + 0.05 * i, `rgba(${core},${0.6 + 0.4 * i})`);
+  glass.addColorStop(0.5, `rgba(${deep},.95)`); glass.addColorStop(1, '#050101');
+  g.fillStyle = glass; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.07)';
+  g.beginPath(); g.ellipse(cx - r * 0.35, cy - r * 0.45, r * 0.35, r * 0.16, -0.6, 0, TAU); g.fill();
 }
 
 function resize() {
@@ -482,7 +614,7 @@ function resize() {
   canvas.height = Math.round(innerHeight * r);
   viz.setRendererSize(canvas.width, canvas.height);
   sc.width = canvas.width; sc.height = canvas.height;
-  rain = scan = scope = null;
+  st = null;
 }
 addEventListener('resize', resize);
 resize();
@@ -971,8 +1103,8 @@ onChange.push(was => {
     if (i.type === 'checkbox') i.checked = v; else if (document.activeElement !== i || i.type !== 'range' || was(i.dataset.k) !== v) i.value = v;
     show(i);
   }
-  const sNow = Math.min(3, Math.max(0, get('scene') | 0));
-  if (sNow !== scene) { scene = sNow; rain = scan = scope = null; canvas.hidden = !!scene; sc.hidden = !scene; lastChange = performance.now(); }
+  const sNow = Math.min(SCENES, Math.max(0, get('scene') | 0));
+  if (sNow !== scene) { scene = sNow; st = null; canvas.hidden = !!scene; sc.hidden = !scene; lastChange = performance.now(); }
   listFavs();
   label();
   if (was('sharp') !== get('sharp')) resize();
@@ -999,8 +1131,8 @@ function panel(mode) {
   if (mode === 'all') wake(); else sleep();
 }
 // In a focus scene, ◀ ▶ step through the scenes instead of the music visuals.
-const forward = () => scene ? set('scene', scene % 3 + 1) : next(get('blendTap'));
-const backward = () => scene ? set('scene', (scene + 1) % 3 + 1) : previous();
+const forward = () => scene ? set('scene', scene % SCENES + 1) : next(get('blendTap'));
+const backward = () => scene ? set('scene', (scene + SCENES - 2) % SCENES + 1) : previous();
 $('next').onclick = forward;
 $('prev').onclick = backward;
 $('star').onclick = () => { if (!scene) set('fav:' + current, isFav(current) ? null : true); };
